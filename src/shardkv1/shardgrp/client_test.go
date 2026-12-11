@@ -63,6 +63,8 @@ func TestClerkPutRetries(t *testing.T) {
 		{"version conflict", []rpc.Err{rpc.ErrVersion}, rpc.ErrVersion},
 		{"find leader", []rpc.Err{rpc.ErrWrongLeader, rpc.OK}, rpc.OK},
 		{"lost reply", []rpc.Err{"", rpc.ErrVersion}, rpc.ErrMaybe},
+		{"lost reply before move", []rpc.Err{"", rpc.ErrWrongGroup}, rpc.ErrMaybe},
+		{"leadership change before move", []rpc.Err{rpc.ErrWrongLeader, rpc.ErrWrongGroup}, rpc.ErrMaybe},
 		{"leadership change", []rpc.Err{rpc.ErrWrongLeader, rpc.ErrVersion}, rpc.ErrMaybe},
 		{"lost request", []rpc.Err{"", rpc.OK}, rpc.OK},
 		{"full round", []rpc.Err{"", rpc.ErrWrongLeader, "", rpc.OK}, rpc.OK},

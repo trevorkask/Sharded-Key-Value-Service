@@ -64,7 +64,7 @@ func (ck *Clerk) Put(key string, value string, version rpc.Tversion) rpc.Err {
 			switch reply.Err {
 			case rpc.OK, rpc.ErrNoKey, rpc.ErrVersion, rpc.ErrWrongGroup:
 				ck.rememberLeader(server)
-				if retried && reply.Err == rpc.ErrVersion {
+				if retried && (reply.Err == rpc.ErrVersion || reply.Err == rpc.ErrWrongGroup) {
 					return rpc.ErrMaybe
 				}
 				return reply.Err
