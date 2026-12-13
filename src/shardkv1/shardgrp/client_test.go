@@ -1,15 +1,77 @@
 package shardgrp
 
 import (
+	"reflect"
 	"testing"
 
 	"6.5840/kvsrv1/rpc"
+	"6.5840/shardkv1/shardgrp/shardrpc"
 )
 
 type clerkRPC func(string, string, interface{}, interface{}) bool
 
 func (call clerkRPC) Call(server, method string, args, reply interface{}) bool {
 	return call(server, method, args, reply)
+}
+
+func TestTransferClerkRetries(t *testing.T) {
+	for _, method := range []string{"FreezeShard", "InstallShard", "DeleteShard"} {
+		t.Run(method, func(t *testing.T) {
+			ck := &Clerk{servers: []string{"a", "b", "c"}}
+			calls := 0
+			var first any
+			ck.clnt = clerkRPC(func(server, name string, args, reply interface{}) bool {
+				if calls >= 4 || name != "KVServer."+method || server != ck.servers[min(calls, 2)] {
+					t.Fatalf("unexpected transfer RPC: %s %s", server, name)
+				}
+				if calls == 0 {
+					first = args
+				} else if !reflect.DeepEqual(first, args) {
+					t.Fatal("retry changed the transfer arguments")
+				}
+				calls++
+				if calls == 1 {
+					return false
+				}
+				err := rpc.Err(rpc.OK)
+				if calls == 2 {
+					err = rpc.ErrWrongLeader
+				} else if calls == 4 {
+					err = rpc.ErrVersion
+				}
+				switch r := reply.(type) {
+				case *shardrpc.FreezeShardReply:
+					*r = shardrpc.FreezeShardReply{State: []byte("state"), Num: 2, Err: err}
+				case *shardrpc.InstallShardReply:
+					r.Err = err
+				case *shardrpc.DeleteShardReply:
+					r.Err = err
+				}
+				return true
+			})
+			for _, want := range []rpc.Err{rpc.OK, rpc.ErrVersion} {
+				var err rpc.Err
+				switch method {
+				case "FreezeShard":
+					var state []byte
+					state, err = ck.FreezeShard(1, 2)
+					if err == rpc.OK && string(state) != "state" {
+						t.Fatalf("freeze returned %q", state)
+					}
+				case "InstallShard":
+					err = ck.InstallShard(1, []byte("state"), 2)
+				case "DeleteShard":
+					err = ck.DeleteShard(1, 2)
+				}
+				if err != want || ck.Leader() != 2 {
+					t.Fatalf("transfer returned %v with leader %d, want %v", err, ck.Leader(), want)
+				}
+			}
+			if calls != 4 {
+				t.Fatalf("made %d calls, want 4", calls)
+			}
+		})
+	}
 }
 
 func TestClerkGetRetries(t *testing.T) {
