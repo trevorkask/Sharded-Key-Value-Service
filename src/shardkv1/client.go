@@ -81,8 +81,8 @@ func (ck *Clerk) refreshConfig() {
 func (ck *Clerk) Get(key string) (string, rpc.Tversion, rpc.Err) {
 	for {
 		if rck := ck.clerkForKey(key); rck != nil {
-			value, version, err := rck.Get(key)
-			if err != rpc.ErrWrongGroup {
+			value, version, err := rck.TryGet(key)
+			if err != rpc.ErrWrongGroup && err != rpc.ErrWrongLeader {
 				return value, version, err
 			}
 		}
@@ -92,9 +92,16 @@ func (ck *Clerk) Get(key string) (string, rpc.Tversion, rpc.Err) {
 
 // Put a key to a shard group.
 func (ck *Clerk) Put(key string, value string, version rpc.Tversion) rpc.Err {
+	retried := false
 	for {
 		if rck := ck.clerkForKey(key); rck != nil {
-			if err := rck.Put(key, value, version); err != rpc.ErrWrongGroup {
+			err := rck.TryPut(key, value, version)
+			if err == rpc.ErrWrongLeader {
+				retried = true
+			} else if err != rpc.ErrWrongGroup {
+				if retried && err == rpc.ErrVersion {
+					return rpc.ErrMaybe
+				}
 				return err
 			}
 		}

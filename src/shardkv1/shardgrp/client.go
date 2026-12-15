@@ -39,6 +39,14 @@ func (ck *Clerk) rememberLeader(server int) {
 }
 
 func (ck *Clerk) Get(key string) (string, rpc.Tversion, rpc.Err) {
+	return ck.get(key, 0)
+}
+
+func (ck *Clerk) TryGet(key string) (string, rpc.Tversion, rpc.Err) {
+	return ck.get(key, len(ck.servers))
+}
+
+func (ck *Clerk) get(key string, limit int) (string, rpc.Tversion, rpc.Err) {
 	args := rpc.GetArgs{Key: key}
 	server := ck.Leader()
 	for attempts := 1; ; attempts++ {
@@ -48,6 +56,9 @@ func (ck *Clerk) Get(key string) (string, rpc.Tversion, rpc.Err) {
 			ck.rememberLeader(server)
 			return reply.Value, reply.Version, reply.Err
 		}
+		if attempts == limit {
+			return "", 0, rpc.ErrWrongLeader
+		}
 		server = (server + 1) % len(ck.servers)
 		if attempts%len(ck.servers) == 0 {
 			time.Sleep(20 * time.Millisecond)
@@ -56,6 +67,14 @@ func (ck *Clerk) Get(key string) (string, rpc.Tversion, rpc.Err) {
 }
 
 func (ck *Clerk) Put(key string, value string, version rpc.Tversion) rpc.Err {
+	return ck.put(key, value, version, 0)
+}
+
+func (ck *Clerk) TryPut(key string, value string, version rpc.Tversion) rpc.Err {
+	return ck.put(key, value, version, len(ck.servers))
+}
+
+func (ck *Clerk) put(key string, value string, version rpc.Tversion, limit int) rpc.Err {
 	args := rpc.PutArgs{Key: key, Value: value, Version: version}
 	server := ck.Leader()
 	retried := false
@@ -70,6 +89,9 @@ func (ck *Clerk) Put(key string, value string, version rpc.Tversion) rpc.Err {
 				}
 				return reply.Err
 			}
+		}
+		if attempts == limit {
+			return rpc.ErrWrongLeader
 		}
 		retried = true
 		server = (server + 1) % len(ck.servers)

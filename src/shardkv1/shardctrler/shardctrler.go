@@ -9,6 +9,7 @@ import (
 	"6.5840/kvsrv1/rpc"
 	"6.5840/kvtest1"
 	"6.5840/shardkv1/shardcfg"
+	"6.5840/shardkv1/shardgrp"
 	"6.5840/tester1"
 )
 
@@ -53,7 +54,48 @@ func (sck *ShardCtrler) InitConfig(cfg *shardcfg.ShardConfig) {
 // changes the configuration it may be superseded by another
 // controller.
 func (sck *ShardCtrler) ChangeConfigTo(new *shardcfg.ShardConfig) {
-	// Your code here.
+	value, version, err := sck.Get(configKey)
+	if err != rpc.OK || new == nil {
+		return
+	}
+	current := shardcfg.FromString(value)
+	if new.Num != current.Num+1 {
+		return
+	}
+	clerks := make(map[tester.Tgid]*shardgrp.Clerk)
+	for sh, from := range current.Shards {
+		to := new.Shards[sh]
+		if from == to {
+			continue
+		}
+		if len(current.Groups[from]) == 0 || len(new.Groups[to]) == 0 {
+			return
+		}
+		if clerks[from] == nil {
+			clerks[from] = shardgrp.MakeClerk(sck.clnt, current.Groups[from])
+		}
+		if clerks[to] == nil {
+			clerks[to] = shardgrp.MakeClerk(sck.clnt, new.Groups[to])
+		}
+	}
+	for sh, from := range current.Shards {
+		to := new.Shards[sh]
+		if from == to {
+			continue
+		}
+		id := shardcfg.Tshid(sh)
+		state, err := clerks[from].FreezeShard(id, new.Num)
+		if err != rpc.OK {
+			return
+		}
+		if err := clerks[to].InstallShard(id, state, new.Num); err != rpc.OK {
+			return
+		}
+		if err := clerks[from].DeleteShard(id, new.Num); err != rpc.OK {
+			return
+		}
+	}
+	sck.Put(configKey, new.String(), version)
 }
 
 // Return the current configuration

@@ -14,6 +14,31 @@ func (call clerkRPC) Call(server, method string, args, reply interface{}) bool {
 	return call(server, method, args, reply)
 }
 
+func TestClerkReturnsAfterOneRound(t *testing.T) {
+	for _, method := range []string{"Get", "Put"} {
+		t.Run(method, func(t *testing.T) {
+			ck := &Clerk{servers: []string{"a", "b", "c"}, leader: 1}
+			calls := 0
+			ck.clnt = clerkRPC(func(server, name string, args, reply interface{}) bool {
+				if calls >= len(ck.servers) || server != ck.servers[(calls+1)%len(ck.servers)] || name != "KVServer."+method {
+					t.Fatalf("unexpected RPC: %s %s", server, name)
+				}
+				calls++
+				return false
+			})
+			var err rpc.Err
+			if method == "Get" {
+				_, _, err = ck.TryGet("key")
+			} else {
+				err = ck.TryPut("key", "value", 1)
+			}
+			if err != rpc.ErrWrongLeader || calls != len(ck.servers) {
+				t.Fatalf("returned %v after %d calls", err, calls)
+			}
+		})
+	}
+}
+
 func TestTransferClerkRetries(t *testing.T) {
 	for _, method := range []string{"FreezeShard", "InstallShard", "DeleteShard"} {
 		t.Run(method, func(t *testing.T) {
