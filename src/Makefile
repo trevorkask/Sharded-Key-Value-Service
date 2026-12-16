@@ -33,4 +33,4 @@ kvsrv1: kvsrv1-build
 	cd kvsrv1 && go test -v $(RACE) $(RUN)
 
 shardkv: shardkv-build
-	cd shardkv1 && go test -timeout 15m -v $(RACE) $(RUN)
+	cd shardkv1 && go test -timeout 15m -v $(RACE) $(RUN) ./...
