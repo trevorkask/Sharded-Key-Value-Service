@@ -14,6 +14,7 @@ import (
 )
 
 const configKey = "shard-config"
+const nextConfigKey = "shard-next-config"
 
 // ShardCtrler for the controller and kv clerk.
 type ShardCtrler struct {
@@ -38,6 +39,15 @@ func MakeShardCtrler(clnt *tester.Clnt) *ShardCtrler {
 // controller. In part A, this method doesn't need to do anything. In
 // B and C, this method implements recovery.
 func (sck *ShardCtrler) InitController() {
+	value, version, err := sck.Get(configKey)
+	if err != rpc.OK {
+		return
+	}
+	next, _, err := sck.Get(nextConfigKey)
+	if err != rpc.OK {
+		return
+	}
+	sck.finishConfig(shardcfg.FromString(value), shardcfg.FromString(next), version)
 }
 
 // Called once by the tester to supply the first configuration.  You
@@ -59,6 +69,39 @@ func (sck *ShardCtrler) ChangeConfigTo(new *shardcfg.ShardConfig) {
 		return
 	}
 	current := shardcfg.FromString(value)
+	if new.Num != current.Num+1 {
+		return
+	}
+	for sh, from := range current.Shards {
+		to := new.Shards[sh]
+		if from != to && (len(current.Groups[from]) == 0 || len(new.Groups[to]) == 0) {
+			return
+		}
+	}
+	next, nextVersion, err := sck.Get(nextConfigKey)
+	if err == rpc.OK {
+		pending := shardcfg.FromString(next)
+		if pending.Num > current.Num {
+			sck.finishConfig(current, pending, version)
+			return
+		}
+	} else if err != rpc.ErrNoKey {
+		return
+	}
+	encoded := new.String()
+	err = sck.Put(nextConfigKey, encoded, nextVersion)
+	if err == rpc.ErrMaybe {
+		next, _, err = sck.Get(nextConfigKey)
+		if err != rpc.OK || next != encoded {
+			return
+		}
+	} else if err != rpc.OK {
+		return
+	}
+	sck.finishConfig(current, new, version)
+}
+
+func (sck *ShardCtrler) finishConfig(current, new *shardcfg.ShardConfig, version rpc.Tversion) {
 	if new.Num != current.Num+1 {
 		return
 	}
@@ -85,6 +128,9 @@ func (sck *ShardCtrler) ChangeConfigTo(new *shardcfg.ShardConfig) {
 		}
 		id := shardcfg.Tshid(sh)
 		state, err := clerks[from].FreezeShard(id, new.Num)
+		if err == rpc.ErrNoKey {
+			continue
+		}
 		if err != rpc.OK {
 			return
 		}
